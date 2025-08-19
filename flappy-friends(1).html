@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Flappy Friends</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%; background: #0e1116; color: #fff; font-family: -apple-system, system-ui, Helvetica, Arial, sans-serif;
+    }
+    #wrap { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0; display: grid; place-items: center; }
+    canvas { touch-action: manipulation; display: block; background: linear-gradient(#1a2332, #0e1116); }
+    .hud {
+      position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 12px;
+      padding: 6px 10px; border-radius: 10px; background: rgba(0,0,0,0.35); font-weight: 700;
+      backdrop-filter: blur(6px);
+    }
+    .center {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      pointer-events: none; text-align: center; padding: 20px;
+    }
+    .panel {
+      pointer-events: auto; background: rgba(0,0,0,0.5); padding: 16px 18px; border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    h1 { font-size: 24px; margin: 0 0 10px; }
+    .btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+    button {
+      appearance: none; border: none; border-radius: 12px; padding: 10px 14px; font-size: 16px; font-weight: 700;
+      background: #11a36a; color: white; box-shadow: 0 6px 14px rgba(17,163,106,0.4); cursor: pointer;
+    }
+    button.secondary { background: #2d3748; box-shadow: 0 6px 14px rgba(0,0,0,0.25); }
+    .small { font-size: 12px; opacity: 0.85; }
+    .link { color: #8ed2ff; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="game" width="375" height="667" aria-label="Flappy Friends canvas"></canvas>
+    <div class="hud" id="scoreHud">0</div>
+    <div class="center" id="overlay">
+      <div class="panel" id="panel">
+        <h1>Flappy Friends</h1>
+        <div id="subtitle">Tap to flap. Don’t hit the pipes.</div>
+        <div class="btns" style="margin-top:12px">
+          <button id="startBtn">Tap to Start</button>
+          <button class="secondary" id="shareBtn" title="Share your best score">Share</button>
+        </div>
+        <div class="small" style="margin-top:10px">Tip: Works great on iPhone. Add to Home Screen from Safari for full-screen play.</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreHud = document.getElementById('scoreHud');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const shareBtn = document.getElementById('shareBtn');
+  const subtitle = document.getElementById('subtitle');
+
+  // High-DPI scaling
+  function resize() {
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    const w = Math.min(window.innerWidth, 600);
+    const h = window.innerHeight;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // Game state
+  let running = false;
+  let gameOver = false;
+  let score = 0;
+  let best = Number(localStorage.getItem('flappyFriendsBest') || 0);
+  let tLast = 0;
+
+  const player = { x: 80, y: 200, vy: 0, r: 14 };
+  const g = 0.5;       // gravity per frame
+  const flapVy = -7.8; // flap impulse
+  const pipes = [];
+  const pipeGap = 160;
+  const pipeWidth = 64;
+  const pipeSpacing = 1400; // ms
+  const pipeSpeed = 2.8;
+  let timeSincePipe = 0;
+
+  function resetGame() {
+    running = false; gameOver = false; score = 0; scoreHud.textContent = '0';
+    player.y = canvas.height / (window.devicePixelRatio||1) * 0.4;
+    player.vy = 0;
+    pipes.length = 0;
+    timeSincePipe = 0;
+    overlay.style.display = 'grid';
+    startBtn.textContent = 'Tap to Start';
+    subtitle.textContent = "Tap to flap. Don’t hit the pipes.";
+  }
+
+  function spawnPipe() {
+    const h = canvas.height / (window.devicePixelRatio||1);
+    const minTop = 60, minBottom = 120;
+    const gapY = Math.floor(Math.random() * (h - minTop - minBottom - pipeGap)) + minTop;
+    pipes.push({ x: canvas.width / (window.devicePixelRatio||1), top: gapY, bottom: gapY + pipeGap, passed: false });
+  }
+
+  function flap() {
+    if (!running) return;
+    player.vy = flapVy;
+  }
+
+  function start() {
+    overlay.style.display = 'none';
+    running = true; gameOver = false; tLast = performance.now();
+    if ('vibrate' in navigator) try { navigator.vibrate(10); } catch (e) {}
+    requestAnimationFrame(loop);
+  }
+
+  function end() {
+    running = false; gameOver = true;
+    best = Math.max(best, score);
+    localStorage.setItem('flappyFriendsBest', String(best));
+    overlay.style.display = 'grid';
+    startBtn.textContent = 'Play Again';
+    subtitle.innerHTML = `Score: <b>${score}</b> &nbsp;•&nbsp; Best: <b>${best}</b>`;
+    if ('vibrate' in navigator) try { navigator.vibrate([10, 80, 30]); } catch (e) {}
+  }
+
+  // Draw helpers
+  function drawPlayer() {
+    // Simple friendly blob
+    const r = player.r;
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.shadowColor = 'rgba(0,0,0,0.4)';
+    ctx.shadowBlur = 8;
+    ctx.fill();
+
+    // Eye
+    ctx.beginPath();
+    ctx.arc(r*0.25, -r*0.15, r*0.22, 0, Math.PI*2);
+    ctx.fillStyle = '#1a2332';
+    ctx.fill();
+
+    // Tiny wing
+    ctx.beginPath();
+    ctx.ellipse(-r*0.2, 0, r*0.55, r*0.3, 0, 0, Math.PI*2);
+    ctx.fillStyle = '#fcbf49';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPipes() {
+    for (const p of pipes) {
+      ctx.fillStyle = '#3fb883';
+      // top pipe
+      ctx.fillRect(p.x, 0, pipeWidth, p.top);
+      // bottom pipe
+      ctx.fillRect(p.x, p.bottom, pipeWidth, canvas.height);
+      // pipe rims
+      ctx.fillStyle = 'rgba(0,0,0,0.15)';
+      ctx.fillRect(p.x, p.top-8, pipeWidth, 8);
+      ctx.fillRect(p.x, p.bottom, pipeWidth, 8);
+    }
+  }
+
+  function loop(tNow) {
+    if (!running) return;
+    const dt = Math.min(50, tNow - tLast); // clamp
+    tLast = tNow;
+    const w = canvas.width / (window.devicePixelRatio||1);
+    const h = canvas.height / (window.devicePixelRatio||1);
+
+    // physics
+    player.vy += g;
+    player.y += player.vy;
+
+    // Spawn/move pipes
+    timeSincePipe += dt;
+    if (timeSincePipe >= pipeSpacing) {
+      timeSincePipe = 0;
+      spawnPipe();
+    }
+    for (const p of pipes) {
+      p.x -= pipeSpeed;
+      // score
+      if (!p.passed && p.x + pipeWidth < player.x) {
+        p.passed = true; score++; scoreHud.textContent = String(score);
+      }
+    }
+    while (pipes.length && pipes[0].x + pipeWidth < 0) pipes.shift();
+
+    // collisions
+    if (player.y - player.r < 0 || player.y + player.r > h) return end();
+    for (const p of pipes) {
+      if (player.x + player.r > p.x && player.x - player.r < p.x + pipeWidth) {
+        if (player.y - player.r < p.top || player.y + player.r > p.bottom) return end();
+      }
+    }
+
+    // draw
+    ctx.clearRect(0, 0, w, h);
+    // distant stars
+    ctx.globalAlpha = 0.1;
+    for (let i=0;i<24;i++){
+      const x = (i*123 + tNow*0.02) % w;
+      const y = (i*53  + tNow*0.03) % h;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    drawPipes();
+    drawPlayer();
+
+    requestAnimationFrame(loop);
+  }
+
+  // Input
+  function onPress(e) {
+    e.preventDefault();
+    if (!running) start(); else flap();
+  }
+  canvas.addEventListener('pointerdown', onPress, {passive:false});
+  startBtn.addEventListener('click', start);
+
+  // Share best score
+  async function shareScore() {
+    const text = `My best score on Flappy Friends is ${best}. Think you can beat it?`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ text });
+      } else {
+        await navigator.clipboard.writeText(text);
+        alert('Copied score to clipboard! Paste it anywhere to brag.');
+      }
+    } catch (e) {
+      try {
+        await navigator.clipboard.writeText(text);
+        alert('Copied score to clipboard! Paste it anywhere to brag.');
+      } catch (_) {}
+    }
+  }
+  shareBtn.addEventListener('click', shareScore);
+
+  // Start screen
+  resetGame();
+})();
+</script>
+</body>
+</html>
